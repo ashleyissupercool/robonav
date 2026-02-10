@@ -30,7 +30,15 @@
 #include <tf2_eigen/tf2_eigen.hpp>
 #include <opencv2/core/eigen.hpp>
 
+#include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/camera_info.hpp>
+#include <std_msgs/msg/header.hpp>
+#include <tf2/time.h>
+
+
+
 // BEGIN STUDENT CODE
+#include "student_functions.hpp"
 // END STUDENT CODE
 
 namespace obstacle_detector
@@ -42,9 +50,28 @@ public:
   explicit ObstacleDetector(const rclcpp::NodeOptions & options)
   : rclcpp::Node("obstacle_detector", options), tf_buffer_(get_clock()), tf_listener_(tf_buffer_)
   {
+
+    RCLCPP_INFO(this->get_logger(), "ObstacleDetector constructor START");
+    
     // BEGIN STUDENT CODE
     // Initialize publisher and subscriber
+
+    RCLCPP_INFO(this->get_logger(), "Creating occupancy grid publisher");
+
+    occupancy_grid_publisher_ = create_publisher<nav_msgs::msg::OccupancyGrid>("~/occupancy_grid", rclcpp::SystemDefaultsQoS());
+    
+    RCLCPP_INFO(this->get_logger(), "Creating camera subscriber");
+
+    
+    camera_subscriber_ = image_transport::create_camera_subscription(
+      this, "/camera/image_raw",
+      std::bind(
+        &ObstacleDetector::ImageCallback, this, std::placeholders::_1,
+        std::placeholders::_2),
+      "raw", rclcpp::SensorDataQoS().get_rmw_qos_profile());
     // END STUDENT CODE
+
+    RCLCPP_INFO(this->get_logger(), "Declaring parameters");
 
     declare_parameters<int>(
       "obstacle_color_range", {{"min.h", 0},
@@ -56,6 +83,9 @@ public:
     declare_parameter<double>("map_resolution", 100.0);  // px / m
     declare_parameter<int>("map_width", 50);             // px
     declare_parameter<int>("map_height", 100);           // px
+  
+    RCLCPP_INFO(this->get_logger(), "ObstacleDetector constructor END");
+
   }
 
 private:
@@ -64,12 +94,23 @@ private:
 
   // BEGIN STUDENT CODE
   // Declare subscriber and publisher members
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr occupancy_grid_publisher_;
+  image_transport::CameraSubscriber camera_subscriber_;
+
   // END STUDENT CODE
 
   void ImageCallback(
     const sensor_msgs::msg::Image::ConstSharedPtr & image_msg,
     const sensor_msgs::msg::CameraInfo::ConstSharedPtr & info_msg)
   {
+
+    RCLCPP_INFO(this->get_logger(), "ImageCallback entered");
+    if (!image_msg || !info_msg){
+      RCLCPP_ERROR(get_logger(), "Received null image or camera info");
+      return;
+    }
+
+
     const auto cv_image = cv_bridge::toCvShare(image_msg, "bgr8");
     const auto min_color = cv::Scalar(
       get_parameter("obstacle_color_range.min.h").as_int(),
@@ -83,7 +124,12 @@ private:
 
     // BEGIN STUDENT CODE
     // Call FindColors()
-    cv::Mat detected_colors;
+    RCLCPP_INFO(this->get_logger(), "Calling FindColors()");
+
+    cv::Mat detected_colors = FindColors(cv_image->image, min_color, max_color);
+
+    RCLCPP_INFO(this->get_logger(), "FindColors done");
+
     // END STUDENT CODE
 
     std::string tf_error_string;
@@ -111,13 +157,21 @@ private:
 
     const auto camera_matrix = cv::Mat(info_msg->k).reshape(1, 3);
 
+    RCLCPP_INFO(this->get_logger(), "Computing homography");
     const auto homography = GetHomography(
       camera_matrix, image_msg->header, map_camera_intrinsics,
       map_camera_rotation, map_camera_position);
+    RCLCPP_INFO(this->get_logger(), "Homography computed");
+
 
     // BEGIN STUDENT CODE
     // Call ReprojectToGroundPlane
-    cv::Mat projected_colors;
+    RCLCPP_INFO(this->get_logger(), "Reprojecting to ground plane");
+
+    cv::Mat projected_colors = ReprojectToGroundPlane(detected_colors, homography, map_size);
+    RCLCPP_INFO(this->get_logger(), "Reprojection done");
+
+    
     // END STUDENT CODE
 
     cv::rotate(projected_colors, projected_colors, cv::ROTATE_90_CLOCKWISE);
@@ -141,6 +195,7 @@ private:
 
     // BEGIN STUDENT CODE
     // Publish occupancy_grid_msg
+    occupancy_grid_publisher_->publish(occupancy_grid_msg);
     // END STUDENT CODE
   }
 
@@ -225,4 +280,4 @@ private:
 
 }  // namespace obstacle_detector
 
-RCLCPP_COMPONENTS_REGISTER_NODE(obstacle_detector::ObstacleDetector)
+RCLCPP_COMPONENTS_REGISTER_NODE(obstacle_detector::ObstacleDetector);
