@@ -4,10 +4,10 @@
 #endif
 
 cv::Mat FindColors(const cv::Mat input,
-                   const cv:Scalar range_min,
-                   const cv:Scalar range_max);
+                   const cv::Scalar range_min,
+                   const cv::Scalar range_max);
 
 cv::Mat ReprojectToGroundPlane(const cv::Mat input,
-                               const cv::Mat homogrpahy,
+                               const cv::Mat homography,
                                const cv::Size map_size);
 
